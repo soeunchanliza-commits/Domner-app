@@ -1,0 +1,229 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'soeunchanliza@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprints
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['brandName', 'tagline', 'heroHeadline', 'heroSubtitle', 'announcementEnabled', 'operatingHours', 'updatedAt'])
+        && data.keys().hasOnly(['brandName', 'tagline', 'heroHeadline', 'heroSubtitle', 'announcementEnabled', 'announcementText', 'operatingHours', 'supportPhone', 'abaAccountName', 'abaUsdAccount', 'abaKhrAccount', 'exchangeRateKhr', 'updatedAt'])
+        && data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 60
+        && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 140
+        && data.heroHeadline is string && data.heroHeadline.size() >= 4 && data.heroHeadline.size() <= 120
+        && data.heroSubtitle is string && data.heroSubtitle.size() >= 4 && data.heroSubtitle.size() <= 260
+        && data.announcementEnabled is bool
+        && (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 180))
+        && data.operatingHours is string && data.operatingHours.size() <= 120
+        && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 40))
+        && (!('abaAccountName' in data) || (data.abaAccountName is string && data.abaAccountName.size() <= 80))
+        && (!('abaUsdAccount' in data) || (data.abaUsdAccount is string && data.abaUsdAccount.size() <= 40))
+        && (!('abaKhrAccount' in data) || (data.abaKhrAccount is string && data.abaKhrAccount.size() <= 40))
+        && (!('exchangeRateKhr' in data) || (data.exchangeRateKhr is number && data.exchangeRateKhr >= 100 && data.exchangeRateKhr <= 100000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'kind', 'sortOrder', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'kind', 'sortOrder', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 50
+        && data.kind in ['food', 'drink', 'combo']
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['id', 'name', 'categoryId', 'kind', 'priceUsd', 'prepMinutes', 'available', 'featured', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'categoryId', 'kind', 'description', 'priceUsd', 'prepMinutes', 'calories', 'imageUrl', 'dietaryNote', 'available', 'featured', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && isValidId(data.categoryId)
+        && data.kind in ['food', 'drink', 'combo']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 280))
+        && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 500
+        && data.prepMinutes is number && data.prepMinutes >= 1 && data.prepMinutes <= 180
+        && (!('calories' in data) || (data.calories is number && data.calories >= 0 && data.calories <= 5000))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400))
+        && (!('dietaryNote' in data) || (data.dietaryNote is string && data.dietaryNote.size() <= 80))
+        && data.available is bool
+        && data.featured is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleConfig(data) {
+      return data.keys().hasAll(['id', 'label', 'discountPercent', 'deliveryFeeUsd', 'freeDeliveryThresholdUsd', 'priorityLabel', 'perkSummary', 'requiredIdLabel', 'allowPayrollBilling', 'allowFrontDeskDelivery', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'discountPercent', 'deliveryFeeUsd', 'freeDeliveryThresholdUsd', 'priorityLabel', 'prepTimeOffsetMinutes', 'perkSummary', 'requiredIdLabel', 'allowPayrollBilling', 'allowScheduledSlot', 'allowGroupNote', 'allowFrontDeskDelivery', 'updatedAt'])
+        && data.id in ['student', 'lecturer', 'security', 'staff']
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 40
+        && data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 80
+        && data.deliveryFeeUsd is number && data.deliveryFeeUsd >= 0 && data.deliveryFeeUsd <= 50
+        && data.freeDeliveryThresholdUsd is number && data.freeDeliveryThresholdUsd >= 0 && data.freeDeliveryThresholdUsd <= 500
+        && data.priorityLabel is string && data.priorityLabel.size() <= 60
+        && (!('prepTimeOffsetMinutes' in data) || (data.prepTimeOffsetMinutes is number && data.prepTimeOffsetMinutes >= -15 && data.prepTimeOffsetMinutes <= 60))
+        && data.perkSummary is string && data.perkSummary.size() <= 200
+        && data.requiredIdLabel is string && data.requiredIdLabel.size() <= 60
+        && data.allowPayrollBilling is bool
+        && (!('allowScheduledSlot' in data) || data.allowScheduledSlot is bool)
+        && (!('allowGroupNote' in data) || data.allowGroupNote is bool)
+        && data.allowFrontDeskDelivery is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(data) {
+      return data.keys().hasAll(['id', 'name', 'building', 'type', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'building', 'floorOrZone', 'type', 'instructions', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.building is string && data.building.size() <= 80
+        && (!('floorOrZone' in data) || (data.floorOrZone is string && data.floorOrZone.size() <= 60))
+        && data.type in ['pickup', 'front_desk']
+        && (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 180))
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'campusRole', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'campusRole', 'campusId', 'departmentOrGate', 'phone', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.campusRole in ['student', 'lecturer', 'security', 'staff']
+        && (!('campusId' in data) || (data.campusId is string && data.campusId.size() <= 60))
+        && (!('departmentOrGate' in data) || (data.departmentOrGate is string && data.departmentOrGate.size() <= 80))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'orderCode', 'userId', 'customerName', 'customerEmail', 'campusRole', 'fulfillmentType', 'locationId', 'locationName', 'itemsSummary', 'itemCount', 'subtotalUsd', 'discountUsd', 'deliveryFeeUsd', 'totalUsd', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerEmail', 'customerPhone', 'campusRole', 'campusId', 'departmentOrGate', 'fulfillmentType', 'locationId', 'locationName', 'scheduledSlot', 'specialNotes', 'itemsSummary', 'itemCount', 'subtotalUsd', 'discountPercent', 'discountUsd', 'deliveryFeeUsd', 'totalUsd', 'priorityLabel', 'paymentMethod', 'paymentStatus', 'status', 'assignedNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 24
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80
+        && data.customerEmail is string && data.customerEmail.size() <= 160
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40))
+        && data.campusRole in ['student', 'lecturer', 'security', 'staff']
+        && (!('campusId' in data) || (data.campusId is string && data.campusId.size() <= 60))
+        && (!('departmentOrGate' in data) || (data.departmentOrGate is string && data.departmentOrGate.size() <= 80))
+        && data.fulfillmentType in ['pickup', 'front_desk']
+        && data.locationId is string && data.locationId.size() <= 64
+        && data.locationName is string && data.locationName.size() <= 120
+        && (!('scheduledSlot' in data) || (data.scheduledSlot is string && data.scheduledSlot.size() <= 60))
+        && (!('specialNotes' in data) || (data.specialNotes is string && data.specialNotes.size() <= 280))
+        && data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 100
+        && data.subtotalUsd is number && data.subtotalUsd >= 0 && data.subtotalUsd <= 5000
+        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 80))
+        && data.discountUsd is number && data.discountUsd >= 0 && data.discountUsd <= 5000
+        && data.deliveryFeeUsd is number && data.deliveryFeeUsd >= 0 && data.deliveryFeeUsd <= 100
+        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 5000
+        && (!('priorityLabel' in data) || (data.priorityLabel is string && data.priorityLabel.size() <= 60))
+        && data.paymentMethod in ['khqr', 'payroll', 'cash']
+        && data.paymentStatus in ['paid', 'billed', 'pending_cash']
+        && data.status in ['pending', 'preparing', 'ready', 'out_for_desk', 'delivered', 'cancelled']
+        && (!('assignedNote' in data) || (data.assignedNote is string && data.assignedNote.size() <= 180))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Public catalog collections (admin-managed dynamic content)
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSiteSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().id == categoryId && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /menuItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(itemId) && isValidMenuItem(incoming()) && incoming().id == itemId && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /roleConfigs/{roleId} {
+      allow get: if isValidId(roleId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(roleId) && isValidRoleConfig(incoming()) && incoming().id == roleId && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /locations/{locationId} {
+      allow get: if isValidId(locationId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(locationId) && isValidLocation(incoming()) && incoming().id == locationId && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(locationId);
+    }
+
+    // Private user profiles (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming()) && incoming().uid == userId && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidUserProfile(incoming()) && incoming().uid == existing().uid && incoming().updatedAt == request.time && (isOwner(userId) || isAdmin());
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Orders (strict owner/admin isolation, terminal locking, action-based updates)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedNote', 'paymentStatus', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // Trusted Admin Allowlist
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminUid);
+    }
+  }
+}

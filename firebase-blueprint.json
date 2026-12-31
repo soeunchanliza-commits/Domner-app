@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global dynamic campus canteen branding, announcement bar, operating hours, and payment display configuration.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "tagline": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "heroHeadline": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "heroSubtitle": { "type": "string", "minLength": 4, "maxLength": 260 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 180 },
+        "operatingHours": { "type": "string", "maxLength": 120 },
+        "supportPhone": { "type": "string", "maxLength": 40 },
+        "abaAccountName": { "type": "string", "maxLength": 80 },
+        "abaUsdAccount": { "type": "string", "maxLength": 40 },
+        "abaKhrAccount": { "type": "string", "maxLength": 40 },
+        "exchangeRateKhr": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "tagline", "heroHeadline", "heroSubtitle", "announcementEnabled", "operatingHours", "updatedAt"]
+    },
+    "MenuCategory": {
+      "title": "MenuCategory",
+      "description": "Dynamically managed food and drink categories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "kind": { "type": "string", "enum": ["food", "drink", "combo"] },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "kind", "sortOrder", "active", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Individual food dish, beverage, or combo available at the campus canteen.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "categoryId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["food", "drink", "combo"] },
+        "description": { "type": "string", "maxLength": 280 },
+        "priceUsd": { "type": "number" },
+        "prepMinutes": { "type": "number" },
+        "calories": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "dietaryNote": { "type": "string", "maxLength": 80 },
+        "available": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "categoryId", "kind", "priceUsd", "prepMinutes", "available", "featured", "updatedAt"]
+    },
+    "RoleConfig": {
+      "title": "RoleConfig",
+      "description": "Dynamic special rules, discounts, delivery fees, priority prep, and perks for each campus role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["student", "lecturer", "security", "staff"] },
+        "label": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "discountPercent": { "type": "number" },
+        "deliveryFeeUsd": { "type": "number" },
+        "freeDeliveryThresholdUsd": { "type": "number" },
+        "priorityLabel": { "type": "string", "maxLength": 60 },
+        "prepTimeOffsetMinutes": { "type": "number" },
+        "perkSummary": { "type": "string", "maxLength": 200 },
+        "requiredIdLabel": { "type": "string", "maxLength": 60 },
+        "allowPayrollBilling": { "type": "boolean" },
+        "allowScheduledSlot": { "type": "boolean" },
+        "allowGroupNote": { "type": "boolean" },
+        "allowFrontDeskDelivery": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "discountPercent", "deliveryFeeUsd", "freeDeliveryThresholdUsd", "priorityLabel", "perkSummary", "requiredIdLabel", "allowPayrollBilling", "allowFrontDeskDelivery", "updatedAt"]
+    },
+    "CampusLocation": {
+      "title": "CampusLocation",
+      "description": "Pickup counters and front-desk / security gate delivery drop-off points managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "building": { "type": "string", "maxLength": 80 },
+        "floorOrZone": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "enum": ["pickup", "front_desk"] },
+        "instructions": { "type": "string", "maxLength": 180 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "building", "type", "active", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private campus member profile with selected ordering role and campus identifier.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "campusRole": { "type": "string", "enum": ["student", "lecturer", "security", "staff"] },
+        "campusId": { "type": "string", "maxLength": 60 },
+        "departmentOrGate": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "campusRole", "updatedAt"]
+    },
+    "CanteenOrder": {
+      "title": "CanteenOrder",
+      "description": "Customer food and drink order supporting pickup or front-desk delivery and role-specific pricing rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 80 },
+        "orderCode": { "type": "string", "maxLength": 24 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "campusRole": { "type": "string", "enum": ["student", "lecturer", "security", "staff"] },
+        "campusId": { "type": "string", "maxLength": 60 },
+        "departmentOrGate": { "type": "string", "maxLength": 80 },
+        "fulfillmentType": { "type": "string", "enum": ["pickup", "front_desk"] },
+        "locationId": { "type": "string", "maxLength": 64 },
+        "locationName": { "type": "string", "maxLength": 120 },
+        "scheduledSlot": { "type": "string", "maxLength": 60 },
+        "specialNotes": { "type": "string", "maxLength": 280 },
+        "itemsSummary": { "type": "string", "maxLength": 1000 },
+        "itemCount": { "type": "number" },
+        "subtotalUsd": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountUsd": { "type": "number" },
+        "deliveryFeeUsd": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "priorityLabel": { "type": "string", "maxLength": 60 },
+        "paymentMethod": { "type": "string", "enum": ["khqr", "payroll", "cash"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "billed", "pending_cash"] },
+        "status": { "type": "string", "enum": ["pending", "preparing", "ready", "out_for_desk", "delivered", "cancelled"] },
+        "assignedNote": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderCode", "userId", "customerName", "customerEmail", "campusRole", "fulfillmentType", "locationId", "locationName", "itemsSummary", "itemCount", "subtotalUsd", "discountUsd", "deliveryFeeUsd", "totalUsd", "paymentMethod", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted admin allowlist document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email"]
+    }
+  },
+  "firestore": {
+    "/siteSettings/{settingId}": { "schema": { "$ref": "#/entities/SiteSettings" }, "description": "Global storefront settings (`main`)." },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/MenuCategory" }, "description": "Menu categories." },
+    "/menuItems/{itemId}": { "schema": { "$ref": "#/entities/MenuItem" }, "description": "Food, drink, and combo catalog." },
+    "/roleConfigs/{roleId}": { "schema": { "$ref": "#/entities/RoleConfig" }, "description": "Per-role special pricing and delivery rules." },
+    "/locations/{locationId}": { "schema": { "$ref": "#/entities/CampusLocation" }, "description": "Pickup counters and front-desk delivery drop-offs." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile and campus ID details." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/CanteenOrder" }, "description": "Campus canteen orders with owner/admin isolation." },
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminUser" }, "description": "Admin UID allowlist." }
+  }
+}

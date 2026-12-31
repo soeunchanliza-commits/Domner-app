@@ -89,6 +89,9 @@ export default function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [tripCheckoutOpen, setTripCheckoutOpen] = useState(false);
   const [showExploreMap, setShowExploreMap] = useState(true);
+  const [focusMapDestinationId, setFocusMapDestinationId] = useState<
+    string | undefined
+  >(undefined);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -218,10 +221,22 @@ export default function App() {
 
   const handleConfirmBooking = (booking: Booking) => {
     setBookings((prev) => [booking, ...prev]);
+    showToast(`Payment confirmed · Ref ${booking.reference}`);
+  };
+
+  const handleViewAllBookings = () => {
     setActiveExperience(null);
     setTripCheckoutOpen(false);
     setActiveTab("bookings");
-    showToast(`Booking ${booking.reference} confirmed`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleOpenDestinationOnMap = (destinationId: string) => {
+    setActiveDestinationId(null);
+    setFocusMapDestinationId(destinationId);
+    setShowExploreMap(true);
+    setActiveTab("explore");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleAddMapPlaceToPlan = (place: ResolvedMapPlace) => {
@@ -339,6 +354,7 @@ export default function App() {
             showMap={showExploreMap}
             onToggleShowMap={() => setShowExploreMap((prev) => !prev)}
             onAddPlaceToPlan={handleAddMapPlaceToPlan}
+            focusDestinationId={focusMapDestinationId}
           />
         )}
 
@@ -407,6 +423,7 @@ export default function App() {
           onToggleFavorite={handleToggleFavorite}
           onClose={() => setActiveDestinationId(null)}
           onAddDestinationToPlan={handleAddDestinationToPlan}
+          onOpenOnMap={handleOpenDestinationOnMap}
           onOpenExperience={(exp) => {
             setActiveDestinationId(null);
             setActiveExperience(exp);
@@ -421,6 +438,7 @@ export default function App() {
           existingBookingsCount={bookings.length}
           onClose={() => setActiveExperience(null)}
           onConfirmBooking={handleConfirmBooking}
+          onViewBookings={handleViewAllBookings}
           onAddStopToPlan={handleAddStop}
         />
       )}
@@ -436,6 +454,7 @@ export default function App() {
           existingBookingsCount={bookings.length}
           onClose={() => setTripCheckoutOpen(false)}
           onConfirmBooking={handleConfirmBooking}
+          onViewBookings={handleViewAllBookings}
         />
       )}
 

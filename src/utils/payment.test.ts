@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  ABA_MERCHANT_INFO,
   buildKhqrPaymentPayload,
   formatCardExpiry,
+  formatPaidTimestamp,
+  formatUsdToKhr,
   formatVisaCardNumber,
   isValidLuhn,
   maskVisaLast4,
@@ -58,4 +61,16 @@ test("buildKhqrPaymentPayload encodes Cambodia USD reference and amount", () => 
   assert.ok(payload.includes("DOM-2612-108"));
   assert.ok(payload.includes("88.00"));
   assert.ok(payload.includes("5802KH"));
+});
+
+test("formatUsdToKhr converts USD using merchant KHR rate", () => {
+  assert.equal(formatUsdToKhr(10), "41,000 KHR");
+  assert.equal(formatUsdToKhr(0), "0 KHR");
+  assert.equal(ABA_MERCHANT_INFO.name, "CHANLIZA SOEUN");
+});
+
+test("formatPaidTimestamp produces a readable timestamp string", () => {
+  const formatted = formatPaidTimestamp(new Date("2026-12-20T09:30:00Z"));
+  assert.ok(formatted.includes("2026"));
+  assert.ok(formatted.includes("Dec"));
 });

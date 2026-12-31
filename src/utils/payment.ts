@@ -109,3 +109,27 @@ export function buildKhqrPaymentPayload(params: {
 
   return `${payload}6304DOMN`;
 }
+
+export const ABA_MERCHANT_INFO = {
+  name: "CHANLIZA SOEUN",
+  bank: "ABA Bank",
+  usdAccount: "008 396 920",
+  khrAccount: "009 260 446",
+  qrImagePath: "/assets/aistudio/photo_2026-12-31_17-13-52_2d909450.jpg",
+  exchangeRateKhr: 4100,
+} as const;
+
+export function formatUsdToKhr(amountUsd: number): string {
+  const khr = Math.max(0, Math.round(amountUsd * ABA_MERCHANT_INFO.exchangeRateKhr));
+  return `${khr.toLocaleString("en-US")} KHR`;
+}
+
+export function formatPaidTimestamp(date: Date = new Date()): string {
+  return date.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

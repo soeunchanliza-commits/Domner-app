@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { EXPERIENCES } from "../data/cambodia";
 import type {
   Booking,
@@ -8,7 +9,12 @@ import type {
   PaymentMethod,
   TravelerProfile,
 } from "../types/domner";
-import { maskVisaLast4, validateVisaCard } from "../utils/payment";
+import {
+  ABA_MERCHANT_INFO,
+  formatPaidTimestamp,
+  maskVisaLast4,
+  validateVisaCard,
+} from "../utils/payment";
 import { createBookingReference, validateBookingInput } from "../utils/planner";
 import {
   ArrowRightIcon,
@@ -18,6 +24,15 @@ import {
 } from "./DomnerIcons";
 import type { HelpTopic } from "./Footer";
 import { PaymentCheckoutSection } from "./PaymentCheckoutSection";
+import { ReceiptView } from "./ReceiptView";
+
+type CheckoutStage = "form" | "verifying" | "receipt";
+
+function getDefaultBookingDate(daysAhead = 7): string {
+  const target = new Date();
+  target.setDate(target.getDate() + daysAhead);
+  return target.toISOString().slice(0, 10);
+}
 
 /* 1. Destination Detail Modal */
 export function DestinationModal({
@@ -27,6 +42,7 @@ export function DestinationModal({
   onClose,
   onAddDestinationToPlan,
   onOpenExperience,
+  onOpenOnMap,
 }: {
   destination: Destination;
   isSaved: boolean;
@@ -34,6 +50,7 @@ export function DestinationModal({
   onClose: () => void;
   onAddDestinationToPlan: (dest: Destination) => void;
   onOpenExperience: (exp: Experience) => void;
+  onOpenOnMap?: (destinationId: string) => void;
 }) {
   const localExperiences = EXPERIENCES.filter(
     (e) => e.destinationId === destination.id
@@ -127,15 +144,27 @@ export function DestinationModal({
             </div>
           )}
 
-          <div className="pt-4 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(destination.id)}
-              className="h-10 px-4 inline-flex items-center gap-2 rounded-md border border-[#173D2D]/20 text-sm font-semibold text-[#173D2D] hover:bg-[#173D2D]/6 cursor-pointer"
-            >
-              <HeartIcon size={16} filled={isSaved} />
-              <span>{isSaved ? "Saved" : "Save Place"}</span>
-            </button>
+          <div className="pt-4 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(destination.id)}
+                className="h-10 px-4 inline-flex items-center gap-2 rounded-md border border-[#173D2D]/20 text-sm font-semibold text-[#173D2D] hover:bg-[#173D2D]/6 cursor-pointer"
+              >
+                <HeartIcon size={16} filled={isSaved} />
+                <span>{isSaved ? "Saved" : "Save Place"}</span>
+              </button>
+              {onOpenOnMap && (
+                <button
+                  type="button"
+                  onClick={() => onOpenOnMap(destination.id)}
+                  className="h-10 px-4 inline-flex items-center gap-2 rounded-md border border-[#173D2D]/20 text-sm font-semibold text-[#173D2D] hover:bg-[#173D2D]/6 cursor-pointer"
+                >
+                  <MapPinIcon size={16} />
+                  <span>View on Google Map</span>
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => onAddDestinationToPlan(destination)}
@@ -158,6 +187,7 @@ export function ExperienceBookingModal({
   existingBookingsCount,
   onClose,
   onConfirmBooking,
+  onViewBookings,
   onAddStopToPlan,
 }: {
   experience: Experience;
@@ -165,25 +195,49 @@ export function ExperienceBookingModal({
   existingBookingsCount: number;
   onClose: () => void;
   onConfirmBooking: (booking: Booking) => void;
+  onViewBookings: () => void;
   onAddStopToPlan: (stop: Omit<ItineraryStop, "id">) => void;
 }) {
-  const [date, setDate] = useState("2026-12-20");
+  const [date, setDate] = useState(() => getDefaultBookingDate(7));
   const [guests, setGuests] = useState(2);
   const [travelerName, setTravelerName] = useState(profile.name);
   const [travelerEmail, setTravelerEmail] = useState(profile.email);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("visa");
+  const [travelerPhone, setTravelerPhone] = useState(profile.phone ?? "");
+  const [specialNotes, setSpecialNotes] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qr");
   const [cardholderName, setCardholderName] = useState(profile.name);
   const [cardNumber, setCardNumber] = useState("");
   const [expiry, setExpiry] = useState("");
   const [cvv, setCvv] = useState("");
-  const [qrConfirmed, setQrConfirmed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [checkoutStage, setCheckoutStage] = useState<CheckoutStage>("form");
+  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(
+    null
+  );
+  const timerRef = useRef<number | null>(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (checkoutStage !== "form") {
+      modalBodyRef.current?.scrollTo({ top: 0 });
+    }
+  }, [checkoutStage]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const totalUsd = experience.pricePerPerson * guests;
   const referencePreview = createBookingReference(date, existingBookingsCount + 1);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (checkoutStage !== "form") return;
+
     const validation = validateBookingInput({
       date,
       guests,
@@ -193,33 +247,49 @@ export function ExperienceBookingModal({
     const paymentErrors =
       paymentMethod === "visa"
         ? validateVisaCard({ cardholderName, cardNumber, expiry, cvv })
-        : !qrConfirmed
-          ? { qrConfirmed: "Please confirm after scanning the KHQR code." }
-          : {};
+        : {};
     const mergedErrors = { ...validation, ...paymentErrors };
     if (Object.keys(mergedErrors).length > 0) {
       setErrors(mergedErrors);
       return;
     }
 
-    const newBooking: Booking = {
-      id: `bk-${Date.now()}`,
-      reference: referencePreview,
-      experienceId: experience.id,
-      experienceTitle: experience.title,
-      destinationName: experience.destinationName,
-      date,
-      guests,
-      totalUsd,
-      travelerName: travelerName.trim(),
-      travelerEmail: travelerEmail.trim(),
-      status: "Confirmed",
-      paymentMethod,
-      paymentSummary:
-        paymentMethod === "visa" ? maskVisaLast4(cardNumber) : "KHQR QR Code",
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-    onConfirmBooking(newBooking);
+    setErrors({});
+    setCheckoutStage("verifying");
+
+    const capturedCard = cardNumber;
+    const capturedMethod = paymentMethod;
+
+    timerRef.current = window.setTimeout(() => {
+      const now = new Date();
+      const newBooking: Booking = {
+        id: `bk-${Date.now()}`,
+        reference: referencePreview,
+        experienceId: experience.id,
+        experienceTitle: experience.title,
+        destinationName: experience.destinationName,
+        date,
+        guests,
+        totalUsd,
+        travelerName: travelerName.trim(),
+        travelerEmail: travelerEmail.trim(),
+        travelerPhone: travelerPhone.trim() || undefined,
+        specialNotes: specialNotes.trim() || undefined,
+        status: "Confirmed",
+        paymentStatus: "Paid",
+        paymentMethod: capturedMethod,
+        paymentSummary:
+          capturedMethod === "visa"
+            ? maskVisaLast4(capturedCard)
+            : `ABA KHQR · ${ABA_MERCHANT_INFO.name}`,
+        paidAt: formatPaidTimestamp(now),
+        createdAt: now.toISOString().slice(0, 10),
+      };
+      onConfirmBooking(newBooking);
+      setConfirmedBooking(newBooking);
+      setCheckoutStage("receipt");
+      timerRef.current = null;
+    }, 1500);
   };
 
   return (
@@ -229,199 +299,279 @@ export function ExperienceBookingModal({
       aria-labelledby="exp-modal-title"
       className="fixed inset-0 z-50 bg-[#0D2118]/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto"
     >
-      <div className="bg-[#FBF9F5] border border-[#173D2D]/15 rounded-lg max-w-xl w-full overflow-hidden shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
-        <div className="relative h-44 w-full overflow-hidden bg-[#173D2D]">
-          <img
-            src={experience.image}
-            alt={experience.alt}
-            referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover ${experience.imageFocusClass}`}
+      <div
+        ref={modalBodyRef}
+        className="bg-[#FBF9F5] border border-[#173D2D]/15 rounded-lg max-w-xl w-full overflow-hidden shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
+      >
+        {checkoutStage === "receipt" && confirmedBooking ? (
+          <ReceiptView
+            booking={confirmedBooking}
+            onViewBookings={onViewBookings}
+            onClose={onClose}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0D2118]/80 via-[#0D2118]/20 to-transparent" />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close booking dialog"
-            className="absolute top-3 right-3 h-9 px-3 rounded-md bg-[#FBF9F5] text-[#173D2D] text-xs font-semibold hover:bg-[#F2DEC0] cursor-pointer"
-          >
-            Close
-          </button>
-          <div className="absolute bottom-4 left-5 right-5 text-[#FBF9F5]">
-            <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#F2DEC0]">
-              {experience.destinationName} · {experience.subtitle}
-            </p>
-            <h2
-              id="exp-modal-title"
-              className="mt-1 font-editorial text-2xl font-medium"
-            >
-              {experience.title}
-            </h2>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#556159] pb-3 border-b border-[#173D2D]/10 tabular-nums">
-            <span>From ${experience.pricePerPerson} / person</span>
-            <span aria-hidden="true">·</span>
-            <span>{experience.durationLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{experience.groupSize}</span>
-          </div>
-
-          <ul className="space-y-1 text-sm text-[#173D2D]">
-            {experience.highlights.map((h) => (
-              <li key={h}>· {h}</li>
-            ))}
-          </ul>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label
-                htmlFor="booking-date"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Preferred Date
-              </label>
-              <input
-                id="booking-date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+        ) : (
+          <>
+            <div className="relative h-40 w-full overflow-hidden bg-[#173D2D]">
+              <img
+                src={experience.image}
+                alt={experience.alt}
+                referrerPolicy="no-referrer"
+                className={`w-full h-full object-cover ${experience.imageFocusClass}`}
               />
-              {errors.date && (
-                <p className="mt-1 text-xs text-[#9A3412]">{errors.date}</p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="booking-guests"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Guests
-              </label>
-              <input
-                id="booking-guests"
-                type="number"
-                min={1}
-                max={12}
-                value={guests}
-                onChange={(e) => setGuests(Number(e.target.value))}
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E] tabular-nums"
-              />
-              {errors.guests && (
-                <p className="mt-1 text-xs text-[#9A3412]">{errors.guests}</p>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="booking-name"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Lead Traveler Name
-              </label>
-              <input
-                id="booking-name"
-                type="text"
-                value={travelerName}
-                onChange={(e) => setTravelerName(e.target.value)}
-                placeholder="Sovannary Sok"
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
-              />
-              {errors.travelerName && (
-                <p className="mt-1 text-xs text-[#9A3412]">
-                  {errors.travelerName}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="booking-email"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Confirmation Email
-              </label>
-              <input
-                id="booking-email"
-                type="email"
-                value={travelerEmail}
-                onChange={(e) => setTravelerEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
-              />
-              {errors.travelerEmail && (
-                <p className="mt-1 text-xs text-[#9A3412]">
-                  {errors.travelerEmail}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <PaymentCheckoutSection
-            method={paymentMethod}
-            onMethodChange={(next) => {
-              setPaymentMethod(next);
-              setErrors((prev) => {
-                const { cardholderName: _c, cardNumber: _n, expiry: _e, cvv: _v, qrConfirmed: _q, ...rest } = prev;
-                return rest;
-              });
-            }}
-            amountUsd={totalUsd}
-            referencePreview={referencePreview}
-            cardholderName={cardholderName}
-            onCardholderNameChange={setCardholderName}
-            cardNumber={cardNumber}
-            onCardNumberChange={setCardNumber}
-            expiry={expiry}
-            onExpiryChange={setExpiry}
-            cvv={cvv}
-            onCvvChange={setCvv}
-            qrConfirmed={qrConfirmed}
-            onQrConfirmedChange={setQrConfirmed}
-            errors={errors}
-          />
-
-          <div className="pt-3 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="block text-xs text-[#556159]">
-                Total due
-              </span>
-              <span className="font-editorial text-2xl font-medium text-[#173D2D] tabular-nums">
-                ${totalUsd}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2.5">
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0D2118]/80 via-[#0D2118]/20 to-transparent" />
               <button
                 type="button"
-                onClick={() => {
-                  onAddStopToPlan({
-                    day: 1,
-                    destinationId: experience.destinationId,
-                    title: experience.title,
-                    timeOfDay: "Morning",
-                    durationHours: experience.durationHours,
-                    estimatedCostUsd: experience.pricePerPerson,
-                    notes: experience.subtitle,
-                  });
-                  onClose();
-                }}
-                className="h-10 px-3.5 rounded-md border border-[#173D2D]/20 text-xs font-semibold text-[#173D2D] hover:bg-[#173D2D]/6 cursor-pointer"
+                onClick={onClose}
+                disabled={checkoutStage === "verifying"}
+                aria-label="Close booking dialog"
+                className="absolute top-3 right-3 h-9 px-3 rounded-md bg-[#FBF9F5] text-[#173D2D] text-xs font-semibold hover:bg-[#F2DEC0] disabled:opacity-60 cursor-pointer"
               >
-                Add to Plan
+                Close
               </button>
-              <button
-                type="submit"
-                className="h-10 px-5 rounded-md bg-[#173D2D] text-[#FBF9F5] text-sm font-semibold hover:bg-[#102D21] cursor-pointer"
-              >
-                Pay ${totalUsd} & Confirm
-              </button>
+              <div className="absolute bottom-4 left-5 right-5 text-[#FBF9F5]">
+                <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#F2DEC0]">
+                  {experience.destinationName} · {experience.subtitle}
+                </p>
+                <h2
+                  id="exp-modal-title"
+                  className="mt-1 font-editorial text-2xl font-medium"
+                >
+                  {experience.title}
+                </h2>
+              </div>
             </div>
-          </div>
-        </form>
+
+            {checkoutStage === "verifying" ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="p-10 text-center space-y-3"
+              >
+                <Loader2
+                  size={34}
+                  className="mx-auto text-[#173D2D] animate-spin"
+                  aria-hidden="true"
+                />
+                <h3 className="font-editorial text-2xl font-medium text-[#173D2D]">
+                  {paymentMethod === "qr"
+                    ? "Verifying ABA KHQR transfer..."
+                    : "Authorizing Visa card..."}
+                </h3>
+                <p className="text-sm text-[#556159] max-w-sm mx-auto">
+                  Confirming reference{" "}
+                  <strong className="text-[#173D2D] tabular-nums">
+                    {referencePreview}
+                  </strong>{" "}
+                  for ${totalUsd.toFixed(2)}. Your customer receipt will appear
+                  automatically.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#556159] pb-3 border-b border-[#173D2D]/10 tabular-nums">
+                  <span>From ${experience.pricePerPerson} / person</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{experience.durationLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{experience.groupSize}</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="booking-date"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Preferred Date
+                    </label>
+                    <input
+                      id="booking-date"
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.date && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.date}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="booking-guests"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Guests
+                    </label>
+                    <input
+                      id="booking-guests"
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={guests}
+                      onChange={(e) => setGuests(Number(e.target.value))}
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E] tabular-nums"
+                    />
+                    {errors.guests && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.guests}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="booking-name"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Customer Full Name
+                    </label>
+                    <input
+                      id="booking-name"
+                      type="text"
+                      value={travelerName}
+                      onChange={(e) => setTravelerName(e.target.value)}
+                      placeholder="Sovannary Sok"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.travelerName && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.travelerName}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="booking-email"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Confirmation Email
+                    </label>
+                    <input
+                      id="booking-email"
+                      type="email"
+                      value={travelerEmail}
+                      onChange={(e) => setTravelerEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.travelerEmail && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.travelerEmail}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="booking-phone"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Phone / Telegram / WhatsApp
+                    </label>
+                    <input
+                      id="booking-phone"
+                      type="tel"
+                      value={travelerPhone}
+                      onChange={(e) => setTravelerPhone(e.target.value)}
+                      placeholder="+855 12 345 678"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="booking-notes"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Pickup Hotel / Special Notes
+                    </label>
+                    <input
+                      id="booking-notes"
+                      type="text"
+                      value={specialNotes}
+                      onChange={(e) => setSpecialNotes(e.target.value)}
+                      placeholder="Optional pickup point or request"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                  </div>
+                </div>
+
+                <PaymentCheckoutSection
+                  method={paymentMethod}
+                  onMethodChange={(next) => {
+                    setPaymentMethod(next);
+                    setErrors((prev) => {
+                      const {
+                        cardholderName: _c,
+                        cardNumber: _n,
+                        expiry: _e,
+                        cvv: _v,
+                        ...rest
+                      } = prev;
+                      return rest;
+                    });
+                  }}
+                  amountUsd={totalUsd}
+                  referencePreview={referencePreview}
+                  cardholderName={cardholderName}
+                  onCardholderNameChange={setCardholderName}
+                  cardNumber={cardNumber}
+                  onCardNumberChange={setCardNumber}
+                  expiry={expiry}
+                  onExpiryChange={setExpiry}
+                  cvv={cvv}
+                  onCvvChange={setCvv}
+                  errors={errors}
+                />
+
+                <div className="pt-3 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-xs text-[#556159]">
+                      Total due
+                    </span>
+                    <span className="font-editorial text-2xl font-medium text-[#173D2D] tabular-nums">
+                      ${totalUsd.toFixed(2)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddStopToPlan({
+                          day: 1,
+                          destinationId: experience.destinationId,
+                          title: experience.title,
+                          timeOfDay: "Morning",
+                          durationHours: experience.durationHours,
+                          estimatedCostUsd: experience.pricePerPerson,
+                          notes: experience.subtitle,
+                        });
+                        onClose();
+                      }}
+                      className="h-10 px-3.5 rounded-md border border-[#173D2D]/20 text-xs font-semibold text-[#173D2D] hover:bg-[#173D2D]/6 cursor-pointer"
+                    >
+                      Add to Plan
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-10 px-5 rounded-md bg-[#173D2D] text-[#FBF9F5] text-sm font-semibold hover:bg-[#102D21] cursor-pointer"
+                    >
+                      {paymentMethod === "qr"
+                        ? "Confirm Payment & Auto-Complete"
+                        : `Pay $${totalUsd.toFixed(2)} & Confirm`}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -438,6 +588,7 @@ export function TripCheckoutModal({
   existingBookingsCount,
   onClose,
   onConfirmBooking,
+  onViewBookings,
 }: {
   daysCount: number;
   stopsCount: number;
@@ -448,23 +599,47 @@ export function TripCheckoutModal({
   existingBookingsCount: number;
   onClose: () => void;
   onConfirmBooking: (booking: Booking) => void;
+  onViewBookings: () => void;
 }) {
-  const [date, setDate] = useState("2026-12-20");
+  const [date, setDate] = useState(() => getDefaultBookingDate(7));
   const [travelerName, setTravelerName] = useState(profile.name);
   const [travelerEmail, setTravelerEmail] = useState(profile.email);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("visa");
+  const [travelerPhone, setTravelerPhone] = useState(profile.phone ?? "");
+  const [specialNotes, setSpecialNotes] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qr");
   const [cardholderName, setCardholderName] = useState(profile.name);
   const [cardNumber, setCardNumber] = useState("");
   const [expiry, setExpiry] = useState("");
   const [cvv, setCvv] = useState("");
-  const [qrConfirmed, setQrConfirmed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [checkoutStage, setCheckoutStage] = useState<CheckoutStage>("form");
+  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(
+    null
+  );
+  const timerRef = useRef<number | null>(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (checkoutStage !== "form") {
+      modalBodyRef.current?.scrollTo({ top: 0 });
+    }
+  }, [checkoutStage]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const depositUsd = Math.max(15, Math.round(totalUsd * 0.3));
   const referencePreview = createBookingReference(date, existingBookingsCount + 1);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (checkoutStage !== "form") return;
+
     const validation = validateBookingInput({
       date,
       guests: travelers,
@@ -474,33 +649,49 @@ export function TripCheckoutModal({
     const paymentErrors =
       paymentMethod === "visa"
         ? validateVisaCard({ cardholderName, cardNumber, expiry, cvv })
-        : !qrConfirmed
-          ? { qrConfirmed: "Please confirm after scanning the KHQR code." }
-          : {};
+        : {};
     const mergedErrors = { ...validation, ...paymentErrors };
     if (Object.keys(mergedErrors).length > 0) {
       setErrors(mergedErrors);
       return;
     }
 
-    const newBooking: Booking = {
-      id: `bk-${Date.now()}`,
-      reference: referencePreview,
-      experienceId: "trip-itinerary",
-      experienceTitle: `${daysCount}-Day Custom Cambodia Trip (${stopsCount} stops)`,
-      destinationName: destinationSummary,
-      date,
-      guests: travelers,
-      totalUsd: depositUsd,
-      travelerName: travelerName.trim(),
-      travelerEmail: travelerEmail.trim(),
-      status: "Confirmed",
-      paymentMethod,
-      paymentSummary:
-        paymentMethod === "visa" ? maskVisaLast4(cardNumber) : "KHQR QR Code",
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-    onConfirmBooking(newBooking);
+    setErrors({});
+    setCheckoutStage("verifying");
+
+    const capturedCard = cardNumber;
+    const capturedMethod = paymentMethod;
+
+    timerRef.current = window.setTimeout(() => {
+      const now = new Date();
+      const newBooking: Booking = {
+        id: `bk-${Date.now()}`,
+        reference: referencePreview,
+        experienceId: "trip-itinerary",
+        experienceTitle: `${daysCount}-Day Custom Cambodia Trip (${stopsCount} stops)`,
+        destinationName: destinationSummary,
+        date,
+        guests: travelers,
+        totalUsd: depositUsd,
+        travelerName: travelerName.trim(),
+        travelerEmail: travelerEmail.trim(),
+        travelerPhone: travelerPhone.trim() || undefined,
+        specialNotes: specialNotes.trim() || undefined,
+        status: "Confirmed",
+        paymentStatus: "Paid",
+        paymentMethod: capturedMethod,
+        paymentSummary:
+          capturedMethod === "visa"
+            ? maskVisaLast4(capturedCard)
+            : `ABA KHQR · ${ABA_MERCHANT_INFO.name}`,
+        paidAt: formatPaidTimestamp(now),
+        createdAt: now.toISOString().slice(0, 10),
+      };
+      onConfirmBooking(newBooking);
+      setConfirmedBooking(newBooking);
+      setCheckoutStage("receipt");
+      timerRef.current = null;
+    }, 1500);
   };
 
   return (
@@ -510,136 +701,221 @@ export function TripCheckoutModal({
       aria-labelledby="trip-checkout-title"
       className="fixed inset-0 z-50 bg-[#0D2118]/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto"
     >
-      <div className="bg-[#FBF9F5] border border-[#173D2D]/15 rounded-lg max-w-xl w-full overflow-hidden shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
-        <div className="p-5 bg-[#173D2D] text-[#FBF9F5] flex items-start justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#F2DEC0]">
-              TRIP RESERVATION CHECKOUT
-            </p>
-            <h2
-              id="trip-checkout-title"
-              className="mt-1 font-editorial text-2xl font-medium"
-            >
-              Reserve Your {daysCount}-Day Cambodia Route
-            </h2>
-            <p className="mt-1 text-xs text-[#E9DFCE]/90 tabular-nums">
-              {stopsCount} itinerary stops · {travelers}{" "}
-              {travelers === 1 ? "guest" : "guests"} · {destinationSummary}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close trip checkout dialog"
-            className="h-9 px-3 rounded-md bg-[#FBF9F5] text-[#173D2D] text-xs font-semibold hover:bg-[#F2DEC0] shrink-0 cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label
-                htmlFor="trip-start-date"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Departure Date
-              </label>
-              <input
-                id="trip-start-date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
-              />
-              {errors.date && (
-                <p className="mt-1 text-xs text-[#9A3412]">{errors.date}</p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="trip-traveler-name"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Lead Traveler
-              </label>
-              <input
-                id="trip-traveler-name"
-                type="text"
-                value={travelerName}
-                onChange={(e) => setTravelerName(e.target.value)}
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
-              />
-              {errors.travelerName && (
-                <p className="mt-1 text-xs text-[#9A3412]">
-                  {errors.travelerName}
-                </p>
-              )}
-            </div>
-            <div>
-              <label
-                htmlFor="trip-traveler-email"
-                className="block text-xs font-semibold text-[#556159] mb-1"
-              >
-                Email
-              </label>
-              <input
-                id="trip-traveler-email"
-                type="email"
-                value={travelerEmail}
-                onChange={(e) => setTravelerEmail(e.target.value)}
-                className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
-              />
-              {errors.travelerEmail && (
-                <p className="mt-1 text-xs text-[#9A3412]">
-                  {errors.travelerEmail}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <PaymentCheckoutSection
-            method={paymentMethod}
-            onMethodChange={(next) => {
-              setPaymentMethod(next);
-              setErrors((prev) => {
-                const { cardholderName: _c, cardNumber: _n, expiry: _e, cvv: _v, qrConfirmed: _q, ...rest } = prev;
-                return rest;
-              });
-            }}
-            amountUsd={depositUsd}
-            referencePreview={referencePreview}
-            cardholderName={cardholderName}
-            onCardholderNameChange={setCardholderName}
-            cardNumber={cardNumber}
-            onCardNumberChange={setCardNumber}
-            expiry={expiry}
-            onExpiryChange={setExpiry}
-            cvv={cvv}
-            onCvvChange={setCvv}
-            qrConfirmed={qrConfirmed}
-            onQrConfirmedChange={setQrConfirmed}
-            errors={errors}
+      <div
+        ref={modalBodyRef}
+        className="bg-[#FBF9F5] border border-[#173D2D]/15 rounded-lg max-w-xl w-full overflow-hidden shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
+      >
+        {checkoutStage === "receipt" && confirmedBooking ? (
+          <ReceiptView
+            booking={confirmedBooking}
+            title="Trip Deposit Confirmed"
+            onViewBookings={onViewBookings}
+            onClose={onClose}
           />
-
-          <div className="pt-3 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="block text-xs text-[#556159] tabular-nums">
-                30% Deposit (Est. full trip ${totalUsd})
-              </span>
-              <span className="font-editorial text-2xl font-medium text-[#173D2D] tabular-nums">
-                ${depositUsd}
-              </span>
+        ) : (
+          <>
+            <div className="p-5 bg-[#173D2D] text-[#FBF9F5] flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#F2DEC0]">
+                  TRIP RESERVATION CHECKOUT
+                </p>
+                <h2
+                  id="trip-checkout-title"
+                  className="mt-1 font-editorial text-2xl font-medium"
+                >
+                  Reserve Your {daysCount}-Day Cambodia Route
+                </h2>
+                <p className="mt-1 text-xs text-[#E9DFCE]/90 tabular-nums">
+                  {stopsCount} itinerary stops · {travelers}{" "}
+                  {travelers === 1 ? "guest" : "guests"} · {destinationSummary}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={checkoutStage === "verifying"}
+                aria-label="Close trip checkout dialog"
+                className="h-9 px-3 rounded-md bg-[#FBF9F5] text-[#173D2D] text-xs font-semibold hover:bg-[#F2DEC0] disabled:opacity-60 shrink-0 cursor-pointer"
+              >
+                Close
+              </button>
             </div>
-            <button
-              type="submit"
-              className="h-10 px-5 rounded-md bg-[#173D2D] text-[#FBF9F5] text-sm font-semibold hover:bg-[#102D21] cursor-pointer"
-            >
-              Pay ${depositUsd} Deposit
-            </button>
-          </div>
-        </form>
+
+            {checkoutStage === "verifying" ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="p-10 text-center space-y-3"
+              >
+                <Loader2
+                  size={34}
+                  className="mx-auto text-[#173D2D] animate-spin"
+                  aria-hidden="true"
+                />
+                <h3 className="font-editorial text-2xl font-medium text-[#173D2D]">
+                  {paymentMethod === "qr"
+                    ? "Verifying ABA KHQR deposit..."
+                    : "Authorizing Visa deposit..."}
+                </h3>
+                <p className="text-sm text-[#556159] max-w-sm mx-auto">
+                  Confirming deposit reference{" "}
+                  <strong className="text-[#173D2D] tabular-nums">
+                    {referencePreview}
+                  </strong>{" "}
+                  for ${depositUsd.toFixed(2)}. Your receipt will appear
+                  automatically.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="trip-start-date"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Departure Date
+                    </label>
+                    <input
+                      id="trip-start-date"
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.date && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.date}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="trip-traveler-name"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Customer Name
+                    </label>
+                    <input
+                      id="trip-traveler-name"
+                      type="text"
+                      value={travelerName}
+                      onChange={(e) => setTravelerName(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.travelerName && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.travelerName}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="trip-traveler-email"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Email
+                    </label>
+                    <input
+                      id="trip-traveler-email"
+                      type="email"
+                      value={travelerEmail}
+                      onChange={(e) => setTravelerEmail(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                    {errors.travelerEmail && (
+                      <p className="mt-1 text-xs text-[#9A3412]">
+                        {errors.travelerEmail}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="trip-traveler-phone"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Phone / Telegram / WhatsApp
+                    </label>
+                    <input
+                      id="trip-traveler-phone"
+                      type="tel"
+                      value={travelerPhone}
+                      onChange={(e) => setTravelerPhone(e.target.value)}
+                      placeholder="+855 12 345 678"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="trip-traveler-notes"
+                      className="block text-xs font-semibold text-[#556159] mb-1"
+                    >
+                      Pickup / Special Requests
+                    </label>
+                    <input
+                      id="trip-traveler-notes"
+                      type="text"
+                      value={specialNotes}
+                      onChange={(e) => setSpecialNotes(e.target.value)}
+                      placeholder="Airport pickup or hotel notes"
+                      className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+                    />
+                  </div>
+                </div>
+
+                <PaymentCheckoutSection
+                  method={paymentMethod}
+                  onMethodChange={(next) => {
+                    setPaymentMethod(next);
+                    setErrors((prev) => {
+                      const {
+                        cardholderName: _c,
+                        cardNumber: _n,
+                        expiry: _e,
+                        cvv: _v,
+                        ...rest
+                      } = prev;
+                      return rest;
+                    });
+                  }}
+                  amountUsd={depositUsd}
+                  referencePreview={referencePreview}
+                  cardholderName={cardholderName}
+                  onCardholderNameChange={setCardholderName}
+                  cardNumber={cardNumber}
+                  onCardNumberChange={setCardNumber}
+                  expiry={expiry}
+                  onExpiryChange={setExpiry}
+                  cvv={cvv}
+                  onCvvChange={setCvv}
+                  errors={errors}
+                />
+
+                <div className="pt-3 border-t border-[#173D2D]/10 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-xs text-[#556159] tabular-nums">
+                      30% Deposit (Est. full trip ${totalUsd})
+                    </span>
+                    <span className="font-editorial text-2xl font-medium text-[#173D2D] tabular-nums">
+                      ${depositUsd.toFixed(2)}
+                    </span>
+                  </div>
+                  <button
+                    type="submit"
+                    className="h-10 px-5 rounded-md bg-[#173D2D] text-[#FBF9F5] text-sm font-semibold hover:bg-[#102D21] cursor-pointer"
+                  >
+                    {paymentMethod === "qr"
+                      ? "Confirm Payment & Auto-Complete"
+                      : `Pay $${depositUsd.toFixed(2)} Deposit`}
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -659,6 +935,7 @@ export function ProfileModal({
 }) {
   const [name, setName] = useState(profile.name);
   const [email, setEmail] = useState(profile.email);
+  const [phone, setPhone] = useState(profile.phone ?? "");
   const [homeCity, setHomeCity] = useState(profile.homeCity);
   const [travelPace, setTravelPace] = useState<TravelerProfile["travelPace"]>(
     profile.travelPace
@@ -675,6 +952,7 @@ export function ProfileModal({
       signedIn: true,
       name: name.trim(),
       email: email.trim(),
+      phone: phone.trim() || undefined,
       homeCity: homeCity.trim() || "Phnom Penh",
       travelPace,
     });
@@ -739,6 +1017,22 @@ export function ProfileModal({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E]"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="profile-phone"
+              className="block text-xs font-semibold text-[#556159] mb-1"
+            >
+              Phone / Telegram (Optional)
+            </label>
+            <input
+              id="profile-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+855 12 345 678"
+              className="w-full h-10 px-3 bg-[#F7F5F0] border border-[#173D2D]/18 rounded-md text-sm text-[#1A241E] tabular-nums"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">

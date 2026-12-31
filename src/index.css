@@ -61,3 +61,25 @@
     scroll-behavior: auto !important;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-receipt,
+  .print-receipt * {
+    visibility: visible;
+  }
+  .print-receipt {
+    position: fixed;
+    inset: 0;
+    background: #FBF9F5;
+    padding: 24px;
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

@@ -88,9 +88,13 @@ export interface Booking {
   totalUsd: number;
   travelerName: string;
   travelerEmail: string;
+  travelerPhone?: string;
+  specialNotes?: string;
   status: "Confirmed" | "Cancelled";
   paymentMethod?: PaymentMethod;
+  paymentStatus?: "Paid" | "Pending";
   paymentSummary?: string;
+  paidAt?: string;
   createdAt: string;
 }
 
@@ -98,6 +102,7 @@ export interface TravelerProfile {
   signedIn: boolean;
   name: string;
   email: string;
+  phone?: string;
   homeCity: string;
   travelPace: "Unrushed" | "Balanced" | "Explorer";
 }

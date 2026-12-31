@@ -25,6 +25,7 @@ interface ExploreViewProps {
   showMap: boolean;
   onToggleShowMap: () => void;
   onAddPlaceToPlan: (place: ResolvedMapPlace) => void;
+  focusDestinationId?: string;
 }
 
 export function ExploreView({
@@ -39,6 +40,7 @@ export function ExploreView({
   showMap,
   onToggleShowMap,
   onAddPlaceToPlan,
+  focusDestinationId,
 }: ExploreViewProps) {
   const matchedDestinations = filterDestinations(
     DESTINATIONS,
@@ -162,6 +164,7 @@ export function ExploreView({
       {showMap && (
         <section aria-label="Interactive Cambodia Google Map" className="mt-8">
           <CambodiaGoogleMap
+            focusDestinationId={focusDestinationId}
             onOpenDestination={onOpenDestination}
             onAddPlaceToPlan={onAddPlaceToPlan}
           />

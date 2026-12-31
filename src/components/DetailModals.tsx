@@ -925,11 +925,13 @@ export function TripCheckoutModal({
 export function ProfileModal({
   profile,
   onSaveProfile,
+  onGoogleSignIn,
   onSignOut,
   onClose,
 }: {
   profile: TravelerProfile;
   onSaveProfile: (next: TravelerProfile) => void;
+  onGoogleSignIn?: () => Promise<void>;
   onSignOut: () => void;
   onClose: () => void;
 }) {
@@ -987,6 +989,33 @@ export function ProfileModal({
             Close
           </button>
         </div>
+
+        {!profile.signedIn && onGoogleSignIn && (
+          <div className="space-y-2 pb-2 border-b border-[#173D2D]/12">
+            <button
+              type="button"
+              onClick={async () => {
+                setError("");
+                try {
+                  await onGoogleSignIn();
+                  onClose();
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Google sign-in could not be completed."
+                  );
+                }
+              }}
+              className="w-full h-10 px-4 rounded-md border border-[#173D2D]/25 bg-white text-[#1A241E] text-sm font-semibold hover:bg-[#F7F5F0] cursor-pointer"
+            >
+              Continue with Google
+            </button>
+            <p className="text-[11px] text-[#556159] text-center">
+              Save your trips, favorites, and bookings across devices.
+            </p>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>

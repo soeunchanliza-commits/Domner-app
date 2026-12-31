@@ -32,6 +32,19 @@ import type {
   NavTab,
   TravelerProfile,
 } from "./types/domner";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, logOut, signInWithGoogle } from "./lib/firebase";
+import {
+  cancelUserBooking,
+  createItineraryStop,
+  createUserBooking,
+  fetchItineraryStops,
+  fetchSavedFavorites,
+  fetchUserBookings,
+  removeItineraryStop,
+  syncUserProfile,
+  updateSavedFavorite,
+} from "./services/domnerApi";
 import { calculateTripTotals, toggleFavoriteId } from "./utils/planner";
 
 const STORAGE_KEYS = {
@@ -103,6 +116,39 @@ export default function App() {
     return () => {
       window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
     };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) return;
+      try {
+        const [account, savedFavs, savedStops, savedBookings] =
+          await Promise.all([
+            syncUserProfile(),
+            fetchSavedFavorites(),
+            fetchItineraryStops(),
+            fetchUserBookings(),
+          ]);
+        setProfile((prev) => ({
+          ...prev,
+          signedIn: true,
+          name: firebaseUser.displayName || account.displayName || prev.name,
+          email: firebaseUser.email || account.email || prev.email,
+          homeCity: account.homeCity || prev.homeCity,
+          travelPace:
+            account.travelPace === "Unrushed" ||
+            account.travelPace === "Explorer"
+              ? account.travelPace
+              : "Balanced",
+        }));
+        if (savedFavs.length > 0) setFavorites(savedFavs);
+        if (savedStops.length > 0) setStops(savedStops);
+        if (savedBookings.length > 0) setBookings(savedBookings);
+      } catch (err) {
+        console.error("Account sync error:", err);
+      }
+    });
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -188,12 +234,14 @@ export default function App() {
   };
 
   const handleToggleFavorite = (id: string) => {
-    setFavorites((prev) => {
-      const next = toggleFavoriteId(prev, id);
-      const added = next.length > prev.length;
-      showToast(added ? "Saved to Favorites" : "Removed from Favorites");
-      return next;
-    });
+    const added = !favorites.includes(id);
+    setFavorites((prev) => toggleFavoriteId(prev, id));
+    showToast(added ? "Saved to Favorites" : "Removed from Favorites");
+    if (auth.currentUser) {
+      updateSavedFavorite(id, added).catch((err) => {
+        console.error("Failed to sync favorite:", err);
+      });
+    }
   };
 
   const handleAddStop = (stop: Omit<ItineraryStop, "id">) => {
@@ -203,6 +251,11 @@ export default function App() {
     };
     setStops((prev) => [...prev, newStop]);
     showToast(`Added "${stop.title}" to Day ${stop.day}`);
+    if (auth.currentUser) {
+      createItineraryStop(newStop).catch((err) => {
+        console.error("Failed to sync itinerary stop:", err);
+      });
+    }
   };
 
   const handleAddDestinationToPlan = (dest: Destination) => {
@@ -222,6 +275,11 @@ export default function App() {
   const handleConfirmBooking = (booking: Booking) => {
     setBookings((prev) => [booking, ...prev]);
     showToast(`Payment confirmed · Ref ${booking.reference}`);
+    if (auth.currentUser) {
+      createUserBooking(booking).catch((err) => {
+        console.error("Failed to sync booking:", err);
+      });
+    }
   };
 
   const handleViewAllBookings = () => {
@@ -256,10 +314,16 @@ export default function App() {
   };
 
   const handleCancelBooking = (id: string) => {
+    const target = bookings.find((b) => b.id === id);
     setBookings((prev) =>
       prev.map((b) => (b.id === id ? { ...b, status: "Cancelled" } : b))
     );
     showToast("Reservation marked as cancelled");
+    if (auth.currentUser && target) {
+      cancelUserBooking(target.reference).catch((err) => {
+        console.error("Failed to sync cancellation:", err);
+      });
+    }
   };
 
   const activeDestination =
@@ -364,9 +428,14 @@ export default function App() {
             travelers={travelers}
             onChangeTravelers={setTravelers}
             onAddStop={handleAddStop}
-            onRemoveStop={(id) =>
-              setStops((prev) => prev.filter((s) => s.id !== id))
-            }
+            onRemoveStop={(id) => {
+              setStops((prev) => prev.filter((s) => s.id !== id));
+              if (auth.currentUser) {
+                removeItineraryStop(id).catch((err) => {
+                  console.error("Failed to sync stop removal:", err);
+                });
+              }
+            }}
             onClearStops={() => setStops([])}
             onExploreMore={() => handleSelectTab("explore")}
             onOpenDestination={(id) => setActiveDestinationId(id)}
@@ -465,7 +534,16 @@ export default function App() {
             setProfile(next);
             showToast(`Signed in as ${next.name}`);
           }}
+          onGoogleSignIn={async () => {
+            const cred = await signInWithGoogle();
+            showToast(
+              `Signed in as ${cred.user.displayName || cred.user.email || "Traveler"}`
+            );
+          }}
           onSignOut={() => {
+            if (auth.currentUser) {
+              logOut().catch((err) => console.error("Sign out error:", err));
+            }
             setProfile((prev) => ({ ...prev, signedIn: false }));
             showToast("Signed out");
           }}

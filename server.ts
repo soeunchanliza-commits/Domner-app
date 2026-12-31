@@ -4,6 +4,18 @@ import http from "http";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, Type } from "@google/genai";
+import { requireAuth, type AuthRequest } from "./src/middleware/auth.ts";
+import {
+  cancelBookingForUser,
+  createBookingForUser,
+  createStopForUser,
+  deleteStopForUser,
+  getBookingsForUid,
+  getFavoritesForUid,
+  getOrCreateUser,
+  getStopsForUid,
+  setFavoriteForUser,
+} from "./src/db/domner.ts";
 
 dotenv.config();
 
@@ -13,11 +25,323 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: "256kb" }));
 
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "domner" });
 });
+
+app.get("/api/me", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? "";
+    const name =
+      typeof req.user!.name === "string" ? req.user!.name : "DOMNER Traveler";
+    const user = await getOrCreateUser(uid, email, name);
+    res.json({
+      user: {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        homeCity: user.homeCity,
+        travelPace: user.travelPace,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to fetch user profile:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to load profile.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/favorites", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    await getOrCreateUser(uid, req.user!.email ?? "", req.user!.name);
+    const favorites = await getFavoritesForUid(uid);
+    res.json({ favorites });
+  } catch (error) {
+    console.error("Failed to fetch favorites:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to load favorites.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.put("/api/favorites", requireAuth, async (req: AuthRequest, res) => {
+  const itemId =
+    typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+  const saved = Boolean(req.body?.saved);
+
+  if (!itemId || itemId.length > 100) {
+    res.status(400).json({ error: "Invalid destination or experience id." });
+    return;
+  }
+
+  try {
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? "",
+      req.user!.name
+    );
+    await setFavoriteForUser(user.id, itemId, saved);
+    const favorites = await getFavoritesForUid(req.user!.uid);
+    res.json({ favorites });
+  } catch (error) {
+    console.error("Failed to update favorite:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to save favorite.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/itinerary", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    await getOrCreateUser(uid, req.user!.email ?? "", req.user!.name);
+    const stops = await getStopsForUid(uid);
+    res.json({ stops });
+  } catch (error) {
+    console.error("Failed to fetch itinerary:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to load itinerary.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/itinerary", requireAuth, async (req: AuthRequest, res) => {
+  const clientStopId =
+    typeof req.body?.id === "string" && req.body.id.trim()
+      ? req.body.id.trim().slice(0, 120)
+      : `stop-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const day = Number(req.body?.day);
+  const destinationId =
+    typeof req.body?.destinationId === "string"
+      ? req.body.destinationId.trim()
+      : "";
+  const title =
+    typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const timeOfDay =
+    req.body?.timeOfDay === "Afternoon" || req.body?.timeOfDay === "Evening"
+      ? req.body.timeOfDay
+      : "Morning";
+  const durationHours = Number(req.body?.durationHours ?? 2);
+  const estimatedCostUsd = Number(req.body?.estimatedCostUsd ?? 0);
+  const notes =
+    typeof req.body?.notes === "string" ? req.body.notes.trim().slice(0, 500) : "";
+
+  if (
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > 30 ||
+    !destinationId ||
+    destinationId.length > 80 ||
+    !title ||
+    title.length > 200 ||
+    !Number.isFinite(durationHours) ||
+    durationHours < 0 ||
+    durationHours > 24 ||
+    !Number.isFinite(estimatedCostUsd) ||
+    estimatedCostUsd < 0 ||
+    estimatedCostUsd > 100000
+  ) {
+    res.status(400).json({ error: "Invalid itinerary stop payload." });
+    return;
+  }
+
+  try {
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? "",
+      req.user!.name
+    );
+    await createStopForUser(user.id, {
+      clientStopId,
+      day,
+      destinationId,
+      title,
+      timeOfDay,
+      durationHours,
+      estimatedCostUsd,
+      notes,
+    });
+    const stops = await getStopsForUid(req.user!.uid);
+    res.status(201).json({ stops });
+  } catch (error) {
+    console.error("Failed to create itinerary stop:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to save itinerary stop.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete(
+  "/api/itinerary/:stopId",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    const stopId = String(req.params.stopId ?? "").trim();
+    if (!stopId || stopId.length > 120) {
+      res.status(400).json({ error: "Invalid itinerary stop id." });
+      return;
+    }
+
+    try {
+      const user = await getOrCreateUser(
+        req.user!.uid,
+        req.user!.email ?? "",
+        req.user!.name
+      );
+      await deleteStopForUser(user.id, stopId);
+      const stops = await getStopsForUid(req.user!.uid);
+      res.json({ stops });
+    } catch (error) {
+      console.error("Failed to delete itinerary stop:", error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to remove itinerary stop.";
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+app.get("/api/bookings", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    await getOrCreateUser(uid, req.user!.email ?? "", req.user!.name);
+    const bookings = await getBookingsForUid(uid);
+    res.json({ bookings });
+  } catch (error) {
+    console.error("Failed to fetch bookings:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to load bookings.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/bookings", requireAuth, async (req: AuthRequest, res) => {
+  const reference =
+    typeof req.body?.reference === "string" ? req.body.reference.trim() : "";
+  const experienceId =
+    typeof req.body?.experienceId === "string"
+      ? req.body.experienceId.trim()
+      : "";
+  const experienceTitle =
+    typeof req.body?.experienceTitle === "string"
+      ? req.body.experienceTitle.trim()
+      : "";
+  const destinationName =
+    typeof req.body?.destinationName === "string"
+      ? req.body.destinationName.trim()
+      : "";
+  const travelDate =
+    typeof req.body?.date === "string" ? req.body.date.trim() : "";
+  const guests = Number(req.body?.guests);
+  const totalUsd = Number(req.body?.totalUsd);
+  const travelerName =
+    typeof req.body?.travelerName === "string"
+      ? req.body.travelerName.trim()
+      : "";
+  const travelerEmail =
+    typeof req.body?.travelerEmail === "string"
+      ? req.body.travelerEmail.trim()
+      : "";
+
+  if (
+    !reference ||
+    reference.length > 64 ||
+    !experienceId ||
+    !experienceTitle ||
+    !destinationName ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(travelDate) ||
+    !Number.isInteger(guests) ||
+    guests < 1 ||
+    guests > 50 ||
+    !Number.isFinite(totalUsd) ||
+    totalUsd < 0 ||
+    totalUsd > 100000 ||
+    !travelerName ||
+    !travelerEmail
+  ) {
+    res.status(400).json({ error: "Invalid booking details." });
+    return;
+  }
+
+  try {
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? "",
+      req.user!.name
+    );
+    await createBookingForUser(user.id, {
+      reference,
+      experienceId: experienceId.slice(0, 100),
+      experienceTitle: experienceTitle.slice(0, 200),
+      destinationName: destinationName.slice(0, 120),
+      travelDate,
+      guests,
+      totalUsd,
+      travelerName: travelerName.slice(0, 160),
+      travelerEmail: travelerEmail.slice(0, 200),
+      travelerPhone:
+        typeof req.body?.travelerPhone === "string"
+          ? req.body.travelerPhone.trim().slice(0, 60)
+          : null,
+      specialNotes:
+        typeof req.body?.specialNotes === "string"
+          ? req.body.specialNotes.trim().slice(0, 500)
+          : null,
+      paymentMethod:
+        req.body?.paymentMethod === "qr" || req.body?.paymentMethod === "visa"
+          ? req.body.paymentMethod
+          : null,
+      paymentSummary:
+        typeof req.body?.paymentSummary === "string"
+          ? req.body.paymentSummary.trim().slice(0, 200)
+          : null,
+      paidAt:
+        typeof req.body?.paidAt === "string"
+          ? req.body.paidAt.trim().slice(0, 64)
+          : null,
+    });
+    const bookings = await getBookingsForUid(req.user!.uid);
+    res.status(201).json({ bookings });
+  } catch (error) {
+    console.error("Failed to create booking:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to save booking.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.patch(
+  "/api/bookings/:reference/cancel",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    const reference = String(req.params.reference ?? "").trim();
+    if (!reference || reference.length > 64) {
+      res.status(400).json({ error: "Invalid booking reference." });
+      return;
+    }
+
+    try {
+      const user = await getOrCreateUser(
+        req.user!.uid,
+        req.user!.email ?? "",
+        req.user!.name
+      );
+      await cancelBookingForUser(user.id, reference);
+      const bookings = await getBookingsForUid(req.user!.uid);
+      res.json({ bookings });
+    } catch (error) {
+      console.error("Failed to cancel booking:", error);
+      const message =
+        error instanceof Error ? error.message : "Failed to cancel booking.";
+      res.status(500).json({ error: message });
+    }
+  }
+);
 
 app.post("/api/assistant", async (req, res) => {
   const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
